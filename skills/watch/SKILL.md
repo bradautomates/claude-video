@@ -31,7 +31,8 @@ On the first invocation in a session:
 python3 "${SKILL_DIR}/scripts/setup.py" --json
 ```
 
-- `can_proceed` depends on base binaries for the local engine, not optional credentials. If it is false, run `setup.py` and confirm the binaries become available. macOS uses Homebrew; other systems get package commands. Do not use sudo automatically. With the Gemini engine (`engine` is `gemini`, `binaries_required` false), missing `ffmpeg`/`yt-dlp` do not block YouTube URLs but are still needed for other URLs and for `--engine local`; mention `missing_binaries` only when that matters.
+- Check base tools for the chosen engine and input before installing anything. Gemini can watch YouTube URLs without `ffmpeg` or `yt-dlp`; other URLs and the local engine need the base tools. Use `missing_binaries` to name any required tools. If the user approves their installation, run `python3 "${SKILL_DIR}/scripts/setup.py"` without engine or backend flags to preserve the current engine preference. On macOS this can install tools with Homebrew. On other systems it prints platform-specific package commands; the user can run those, or authorize you to run them. Do not use sudo automatically. Rerun `setup.py --json` and confirm the required binaries are present before continuing.
+- If the user declines missing base tools, defer inputs that need them. Stop before `--engine local` or `--backend ...` while required tools are absent. A user who chooses Gemini for YouTube can still run `setup.py --engine gemini` and follow the private key setup below; that command does not install base tools.
 - If `first_run` is false, proceed without announcing successful setup or asking preferences again. Existing installations without a backend setting retain `auto` (Groq key first, then OpenAI).
 - If `first_run` is true, ask the engine question first, then (local engine only) the two choices below it. The wizard does not inspect RAM, disk, CPU, browser sessions, or other machine state; the user decides from the stated requirements.
 
@@ -46,12 +47,9 @@ If `gemini`, run:
 python3 "${SKILL_DIR}/scripts/setup.py" --engine gemini
 ```
 
-Exit 3 means the key is missing; the command has created `~/.config/watch/.env` for it. Point the user to https://aistudio.google.com/apikey for a free key and let them choose how to add it:
+Exit 3 means the Gemini key is missing. Setup creates `~/.config/watch/.env`. Give the user the [Gemini key page](https://aistudio.google.com/apikey) and ask them to set `GEMINI_API_KEY` in that file using their own editor. On their computer, offer to open the file in their editor. On a remote host, give them the path on the host running watch. Ask them to edit only the requested key entry and preserve other settings and comments. Keep key values out of chat, shell commands and tool output. Once the user confirms they saved it, rerun `setup.py --engine gemini` to verify readiness. On exit 0, skip the local detail and transcription questions.
 
-- **Paste it in chat.** Write it on the `GEMINI_API_KEY=` line of the config file (add the line if it is missing) with a file-editing tool, preserving the other lines.
-- **Add it themselves.** Offer to open the config file in their text editor (`open -t` on macOS, `notepad` on Windows, `xdg-open` on Linux) so they can paste the key after `GEMINI_API_KEY=` and save. This only works when you run on the user's own computer; otherwise give them the file path.
-
-Never print the key or put it in a shell command. Once it is saved, rerun `setup.py --engine gemini`. On exit 0 setup is complete — **skip the detail and transcription questions**; they only apply to the local engine. If `local`: run `setup.py --engine local` (this also installs missing base binaries and scaffolds the private config) and continue with the two questions below. An existing explicit `WATCH_ENGINE` is not asked again.
+For the local engine, follow the base-tool check above first. Once the required binaries are available, run `setup.py --engine local` to save the selection and scaffold the private config. Continue to the detail and transcription choices after this command succeeds. Reuse an existing explicit `WATCH_ENGINE` choice.
 
 Ask for the default detail, lightest to heaviest:
 
@@ -71,7 +69,7 @@ Then ask: **For videos without captions, how should watch transcribe?** Present:
 
 Use an existing explicit backend choice without asking again. Do not treat silence as permission to install local models or upload audio; the no-key/no-install path remains available.
 
-Complete the selected setup using the user's detail value:
+For a new WhisperX installation, explain that setup may provision uv, Python 3.12, pinned packages and model caches, with about 1.5 GB of downloads. Run the installer only when the user explicitly approves that installation. A prior request to install the disclosed components is sufficient. For both `--backend whisperx` and `--install-whisperx`, use the preflight to identify any missing base tools. The user's explicit installation or reinstallation approval must cover the managed WhisperX components and any base tools setup would install. Reuse existing approval that covers the requested operation. If the user declines WhisperX and the base binaries are ready, offer the captions-only (`none`) backend. Complete the selected setup using the user's detail value:
 
 ```bash
 python3 "${SKILL_DIR}/scripts/setup.py" --backend whisperx --detail balanced
@@ -80,7 +78,7 @@ python3 "${SKILL_DIR}/scripts/setup.py" --backend whisperx --detail balanced
 
 For WhisperX, relay progress while the installer provisions uv, Python 3.12, pinned dependencies, and both model caches. `setup.py --install-whisperx` reruns this managed installer if needed. It writes the backend, executable, model, and completion marker only after warm-up succeeds. A failed local installation never selects a cloud backend automatically.
 
-For cloud, get the matching key the same way as the Gemini key (pasted in chat, or the user adds it after offering to open the config file), then rerun `setup.py --backend groq` or `--backend openai`. Preserve existing keys and comments; do not print keys or include them in a shell command. The script marks setup complete after that backend is ready. `--backend none` needs no key and completes immediately.
+For a cloud backend, ask the user to set `GROQ_API_KEY` or `OPENAI_API_KEY` privately in the same config file following the Gemini private-entry steps above. Offer to open their editor on their own computer, or give the file path on the remote host. Keep key values out of chat, shell commands and tool output. Ask them to update only the selected key entry and preserve the rest of the file. After they save it, run `setup.py --json` again. If base tools are missing, follow the installation or decline path above first. With the base tools ready, rerun `setup.py --backend groq` or `setup.py --backend openai` to verify readiness. The script marks setup complete after that backend is ready. `--backend none` needs no key and completes immediately.
 
 `setup.py --check` is a fast, silent base preflight: exit 0 when binaries exist (or the Gemini engine is active), 2 for missing dependencies/config errors. It never starts Torch or queries network services. `--json` adds `engine` (resolved: `gemini` or `local`), `configured_engine`, `gemini_key_present` (boolean only), `gemini_model`, `binaries_required`, executable paths/versions, offline yt-dlp capability diagnostics, and `whisperx_ready`, `whisperx_bin`, `whisperx_model`, and `backend_ready`. Local readiness in detailed mode checks the sentinel and executable help. Optional fallback failure does not block base watch.
 
