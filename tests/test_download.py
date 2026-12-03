@@ -23,6 +23,18 @@ def test_original_track_overrides_dubbed_metadata(language):
     assert download.select_caption(info)['key'] == f'{language}-orig'
 
 
+def test_multi_audio_dub_uses_metadata_original_not_alphabetical():
+    # YouTube multi-audio videos list one -orig track per dubbed audio track.
+    dubs = ('ar-orig', 'de-orig', 'en-orig', 'es-orig', 'ar', 'de', 'en', 'es')
+    info = {'extractor_key': 'Youtube', 'language': 'en-US', 'automatic_captions': _tracks(*dubs)}
+    track = download.select_caption(info)
+    assert (track['key'], track['provenance']) == ('en-orig', 'original')
+    info['language'] = 'de'
+    assert download.select_caption(info)['key'] == 'de-orig'
+    del info['language']  # No metadata: English original over the alphabetically first dub.
+    assert download.select_caption(info)['key'] == 'en-orig'
+
+
 def test_unknown_language_prefers_english():
     # "Me at the zoo" reports no language and has manual de + en tracks.
     picked = download.select_caption({'extractor_key': 'Youtube', 'subtitles': _tracks('de', 'en')})
