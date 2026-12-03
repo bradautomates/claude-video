@@ -100,6 +100,9 @@ def select_caption(info: dict, language: str = 'auto') -> dict | None:
     youtube = str(info.get('extractor_key') or info.get('extractor') or '').lower().startswith('youtube')
     originals = sorted(k for k in automatic if youtube and k.endswith('-orig'))
     original = originals[0][:-5] if len(originals) == 1 else None
+    if len(originals) > 1:  # Multi-audio (dubbed) video: one -orig per audio track; metadata names the spoken one.
+        spoken = str(info.get('language') or '').split('-')[0]
+        original = next((k[:-5] for k in originals if k[:-5].split('-')[0] == spoken), None) if spoken else None
     target = language if language != 'auto' else original or info.get('language')
     def matches(key):
         base = key.removesuffix('-orig')
@@ -116,7 +119,8 @@ def select_caption(info: dict, language: str = 'auto') -> dict | None:
             key = keys[0]
             # Auto mode must prefer original ASR to translated/dubbed metadata.
             if kind == 'automatic' and language == 'auto' and originals:
-                key = originals[0]
+                # Never alphabetical: with several dubs that picked e.g. ar-orig for an English video.
+                key = f'{original}-orig' if original else min(originals, key=english_first)
             base = key.removesuffix('-orig')
             provenance = 'original' if original and base.split('-')[0] == original.split('-')[0] else 'unknown'
             if language != 'auto' and original and base.split('-')[0] != original.split('-')[0]:

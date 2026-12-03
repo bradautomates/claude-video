@@ -24,6 +24,20 @@ def test_overlapping_prefix_only_and_mixed_karaoke(tmp_path):
     assert [s['text'] for s in out] == ['Thank you all', 'Thank you all', 'plain spoken ending <literal>']
 
 
+def test_youtube_rolling_auto_captions_are_not_repeated(tmp_path):
+    out = parse(tmp_path, 'WEBVTT\nKind: captions\nLanguage: en\n\n'
+                '00:00:00.000 --> 00:00:02.790 align:start position:0%\n \n'
+                'More<00:00:00.200><c> than</c><00:00:00.400><c> 17,000</c>\n\n'
+                '00:00:02.790 --> 00:00:02.800 align:start position:0%\nMore than 17,000\n \n\n'
+                '00:00:02.800 --> 00:00:04.990 align:start position:0%\nMore than 17,000\n'
+                'were<00:00:02.900><c> published</c>\n\n'
+                '00:00:04.990 --> 00:00:05.000 align:start position:0%\nwere published\n \n\n'
+                '00:00:05.000 --> 00:00:07.000 align:start position:0%\nwere published\n'
+                'More<00:00:05.200><c> than</c><00:00:05.400><c> 17,000</c>\n')
+    assert [(s['start'], s['text']) for s in out] == [
+        (0.0, 'More than 17,000'), (2.8, 'were published'), (5.0, 'More than 17,000')]
+
+
 @pytest.mark.parametrize('segment', [
     {'start': float('nan'), 'end': 1, 'text': 'hi'}, {'start': 2, 'end': 1, 'text': 'hi'},
     {'start': True, 'end': 1, 'text': 'hi'}, {'start': 0, 'end': 1, 'text': ' '},

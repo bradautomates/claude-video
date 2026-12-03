@@ -52,6 +52,7 @@ def _seconds(stamp: str) -> float:
 def parse_vtt(path: str) -> list[dict]:
     lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
     segments = []
+    previous_last = None  # Last spoken line of the previous cue, for YouTube rolling captions.
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -74,7 +75,16 @@ def parse_vtt(path: str) -> list[dict]:
                 break
             payload.append(lines[i])
             i += 1
-        text = ' '.join(html.unescape(TAG_RE.sub('', part)).strip() for part in payload).strip()
+        parts = [html.unescape(TAG_RE.sub('', part)).strip() for part in payload]
+        spoken = [n for n, part in enumerate(parts) if part]
+        last = parts[spoken[-1]] if spoken else None
+        # YouTube auto-captions roll: each cue repeats the previous cue's last line on top,
+        # and a 10 ms cue repeats it alone. Drop only that carried-over line, so separate
+        # cues that repeat speech are kept.
+        if spoken and parts[spoken[0]] == previous_last and (len(spoken) > 1 or end - start <= 0.02):
+            parts[spoken[0]] = ''
+        previous_last = last
+        text = ' '.join(parts).strip()
         if text and end >= start:
             segments.append({'start': start, 'end': end, 'text': text, '_display': display})
     return [{k: s[k] for k in ('start', 'end', 'text')} for s in _dedupe(segments)]
