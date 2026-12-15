@@ -206,7 +206,7 @@ The first-run wizard asks for your detail preference and fallback backend. Start
 | `whisperx` | Recommended for transcription on a verified local machine. No API key; the skill manages a separate Python 3.12 environment and downloads its models. |
 | `groq` | Cloud `whisper-large-v3`; needs `GROQ_API_KEY` from [Groq](https://console.groq.com/keys). |
 | `openai` | Cloud `whisper-1`; needs `OPENAI_API_KEY` from [OpenAI](https://platform.openai.com/api-keys). |
-| `atlas` | Cloud [Atlas Cloud](https://www.atlascloud.ai/) `bytedance/seed-asr-2.0`; needs `ATLASCLOUD_API_KEY`. Audio is uploaded to Atlas Cloud's media store, then transcribed asynchronously. |
+| `atlas` | Cloud [Atlas Cloud](https://www.atlascloud.ai/?utm_source=github&utm_medium=link&utm_campaign=claude-video) `bytedance/seed-asr-2.0`; needs `ATLASCLOUD_API_KEY`. Audio is uploaded to Atlas Cloud's media store, then transcribed asynchronously. |
 | `none` | Captions only. Local files and captionless URLs can still provide visual evidence. |
 
 Existing 0.2.0 users retain `auto`: Groq key first, then OpenAI, then Atlas Cloud. No automatic migration to local inference. Explicit `--whisper groq|openai|atlas|whisperx` overrides this run's fallback, while `--no-whisper` disables all fallbacks and still permits native captions. Those two flags conflict.
