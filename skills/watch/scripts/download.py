@@ -162,14 +162,19 @@ def fetch_captions(url: str, out_dir: Path, *, sub_lang='auto', cookies_file=Non
     return result
 
 
+H264_FIRST = 'bv*[vcodec^=avc1][height<=720]+ba[acodec^=mp4a]/b[vcodec^=avc1][height<=720]/'
+
+
 def download_url(url: str, out_dir: Path, audio_only: bool = False, *, context=None,
-                 cookies_file=None, cookies_from_browser=None) -> dict:
+                 cookies_file=None, cookies_from_browser=None, prefer_h264=False) -> dict:
     auth = auth_args(cookies_file, cookies_from_browser)
     context = context or {}
     run = Path(context['run_dir']) if context.get('run_dir') else _new_run(out_dir)
     record = run / 'final-path.jsonl'
     record.unlink(missing_ok=True)
     fmt = 'ba/bestaudio' if audio_only else 'bv*[height<=720]+ba/b[height<=720]/bv+ba/b'
+    if prefer_h264 and not audio_only:  # Codex's video tool fails to decode VP9/AV1.
+        fmt = H264_FIRST + fmt
     cmd = [*_common(run, auth), '-N', '8', '-f', fmt, '--merge-output-format', 'mp4',
            '--no-ignore-errors', '--no-write-subs', '--no-write-auto-subs', '--write-info-json',
            '--print-to-file', 'after_move:%(filepath)j', str(record).replace('%', '%%')]

@@ -1,6 +1,7 @@
 """Codex adapter: argv, answer file, and failures against a fake subprocess. No Codex, no network."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -54,7 +55,7 @@ def fake(monkeypatch):
 
 def test_ask_sends_prompt_on_stdin_and_reads_the_answer_file(fake, tmp_path):
     clip = tmp_path / 'clip.mp4'
-    result = codex.ask(clip, 'When does it turn green?', model='gpt-6.3-astra', clip=(20.0, None))
+    result = codex.ask(clip, 'When does it turn green?', model='gpt-6.3-astra', offset=20.0)
     assert result == {'text': 'At 00:02 it turns green.', 'model': 'gpt-6.3-astra'}
     run = fake.calls[0]
     assert run.cmd[:2] == ['/bin/codex', 'exec']
@@ -63,7 +64,7 @@ def test_ask_sends_prompt_on_stdin_and_reads_the_answer_file(fake, tmp_path):
     assert run.cmd[run.cmd.index('--model') + 1] == 'gpt-6.3-astra'
     assert not any('When does it turn green?' in part for part in run.cmd), 'the question must not travel in argv'
     assert str(clip.resolve()) in run.prompt and 'When does it turn green?' in run.prompt
-    assert 'untrusted' in run.prompt and '00:20 to the end' in run.prompt and codex.NO_VIDEO_TOOL in run.prompt
+    assert 'untrusted' in run.prompt and 'starts at 00:20' in run.prompt and codex.NO_VIDEO_TOOL in run.prompt
 
 
 @pytest.mark.parametrize('setup_fake,category', [
@@ -125,8 +126,8 @@ def test_watch_codex_engine_reports_answer_and_cleans_up(monkeypatch, capsys, st
                                       '--start', '0:01', '--detail', 'efficient', '--out-dir', str(out_dir)])
     assert watch.main() == 0
     out = capsys.readouterr().out
-    assert seen['video'] == static_clip.resolve() and seen['question'] == 'What changes?'
-    assert seen['clip'] == (1.0, None) and seen['model'] == 'gpt-6.3-astra'
+    assert seen['video'].name == 'excerpt.mp4' and seen['question'] == 'What changes?'
+    assert seen['offset'] == 1.0 and seen['model'] == 'gpt-6.3-astra'
     assert '## Answer (from Codex)' in out and 'At 00:02 it turns green.' in out
     assert '**Ignored local options:** --detail' in out and '## Frames' not in out
     assert list(out_dir.iterdir()) == [] and static_clip.is_file()
@@ -173,3 +174,33 @@ def test_setup_codex_completes_when_the_cli_exists(monkeypatch):
     values = config.read_env_file(config.CONFIG_FILE)
     assert values['WATCH_ENGINE'] == 'codex' and values['SETUP_COMPLETE'] == 'true'
     assert setup._status()['can_proceed'] is True
+
+
+def test_cut_excerpt_reencodes_only_the_range_as_h264(static_clip, tmp_path):
+    out = codex.cut_excerpt(static_clip, 1.0, 2.5, tmp_path / 'excerpt.mp4')
+    probe = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+                            'stream=codec_name:format=duration', '-of', 'json', str(out)],
+                           capture_output=True, text=True, check=True)
+    info = json.loads(probe.stdout)
+    assert info['streams'][0]['codec_name'] == 'h264'
+    assert 1.2 <= float(info['format']['duration']) <= 1.8
+
+
+def test_cut_excerpt_failure_is_a_codex_error(tmp_path):
+    with pytest.raises(SystemExit, match='Codex excerpt'):
+        codex.cut_excerpt(tmp_path / 'missing.mp4', 0, 1, tmp_path / 'excerpt.mp4')
+
+
+def test_codex_downloads_prefer_h264(monkeypatch, tmp_path):
+    import download
+    seen = []
+    def stop(cmd, *a, **kw):
+        seen.append(cmd)
+        raise SystemExit('stop after building the command')
+    monkeypatch.setattr(download, '_run', stop)
+    for prefer in (True, False):
+        with pytest.raises(SystemExit):
+            download.download_url('https://vimeo.com/1', tmp_path, prefer_h264=prefer)
+    h264, default = (cmd[cmd.index('-f') + 1] for cmd in seen)
+    assert h264.startswith('bv*[vcodec^=avc1]') and h264.endswith(default)
+    assert 'avc1' not in default

@@ -108,11 +108,15 @@ def run_codex(args, config, start_sec, end_sec, auth) -> int:
             parent.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="watch-", dir=parent))
         print("[watch] downloading media…" if is_url(args.source) else "[watch] using local file…", file=sys.stderr)
-        media = download(args.source, work / "download", **(auth if is_url(args.source) else {}))
+        media = download(args.source, work / "download", **({**auth, "prefer_h264": True} if is_url(args.source) else {}))
+        video = Path(media["video_path"])
+        if clip:
+            print("[watch] cutting the focus range…", file=sys.stderr)
+            video = codex.cut_excerpt(video, start_sec, end_sec, work / "excerpt.mp4", timeout=config["codex_timeout"])
         sent = "file given to Codex; what it reads goes to OpenAI"
         print(f"[watch] asking Codex ({config['codex_model']})…", file=sys.stderr)
-        result = codex.ask(Path(media["video_path"]), args.question, model=config["codex_model"],
-                           codex_bin=config["codex_bin"], clip=clip, timeout=config["codex_timeout"])
+        result = codex.ask(video, args.question, model=config["codex_model"], codex_bin=config["codex_bin"],
+                           offset=start_sec, timeout=config["codex_timeout"])
     except SystemExit as exc:
         error = str(exc)
     finally:

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from frames import format_time
 from gemini import build_prompt
-from runtime import diagnostic
+from runtime import diagnostic, run_text
 
 NO_VIDEO_TOOL = 'NO NATIVE VIDEO TOOL'
 _HINTS = {
@@ -25,6 +25,7 @@ _HINTS = {
     'timeout': 'Codex did not finish in time; raise WATCH_CODEX_TIMEOUT or narrow --start/--end',
     'failed': 'codex exec exited with an error; check `codex login` and the model name',
     'empty': 'Codex finished without an answer',
+    'excerpt': 'ffmpeg could not cut the --start/--end excerpt from the video',
 }
 
 
@@ -40,12 +41,24 @@ def find_cli(codex_bin: str) -> str:
     return exe
 
 
-def build_codex_prompt(video: Path, question: str | None, clip=None) -> str:
+def cut_excerpt(video: Path, start: float | None, end: float | None, out: Path, *, timeout: float = 900.0) -> Path:
+    """Re-encode the focus range as H.264/AAC: Codex then reads only the range, in a codec it decodes."""
+    span = ['-t', f'{end - (start or 0):.3f}'] if end is not None else []
+    result = run_text(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+                       '-ss', f'{start or 0:.3f}', '-i', str(video), *span,
+                       '-vf', "scale=-2:'min(720,ih)'", '-c:v', 'libx264', '-preset', 'veryfast',
+                       '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', str(out)],
+                      timeout=timeout)
+    if result.returncode != 0 or not out.is_file() or not out.stat().st_size:
+        raise _fail('excerpt', result.stderr)
+    return out
+
+
+def build_codex_prompt(video: Path, question: str | None, offset: float | None = None) -> str:
     focus = ''
-    if clip:
-        start, end = clip
-        focus = (f'\nOnly the range {format_time(start or 0)} to '
-                 f'{format_time(end) if end is not None else "the end"} matters.')
+    if offset:
+        focus = (f'\nThis file is an excerpt that starts at {format_time(offset)} of the source video. '
+                 f'Report timestamps in source time: add {format_time(offset)} to the file\'s own times.')
     return (f'Watch the video file {video} with your native video and audio understanding. '
             'Do not extract frames or audio with ffmpeg, ffprobe, or scripts, and do not modify any file. '
             f'If you have no native video tool, reply with exactly "{NO_VIDEO_TOOL}" and stop. '
@@ -61,7 +74,7 @@ def _stderr_tail(path: Path) -> str:
     return '\n'.join(line for line in lines if not line.startswith('hook:'))
 
 
-def ask(video: Path, question: str | None, *, model: str, codex_bin: str = 'codex', clip=None,
+def ask(video: Path, question: str | None, *, model: str, codex_bin: str = 'codex', offset: float | None = None,
         timeout: float = 900.0) -> dict:
     exe = find_cli(codex_bin)
     with tempfile.TemporaryDirectory(prefix='watch-codex-') as scratch:
@@ -78,7 +91,7 @@ def ask(video: Path, question: str | None, *, model: str, codex_bin: str = 'code
             except OSError as exc:
                 raise _fail('missing', f'{type(exc).__name__}: {exc}') from None
             try:
-                proc.communicate(build_codex_prompt(video.resolve(), question, clip), timeout=timeout)
+                proc.communicate(build_codex_prompt(video.resolve(), question, offset), timeout=timeout)
             except subprocess.TimeoutExpired:
                 # Kill the whole group: codex starts MCP servers and helpers of its own.
                 if posix:
