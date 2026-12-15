@@ -18,6 +18,7 @@ SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from config import ConfigError, frame_cap, get_config, load_gemini_key, resolve_engine  # noqa: E402
+import codex  # noqa: E402
 import gemini  # noqa: E402
 from download import download, fetch_captions, is_url, auth_args  # noqa: E402
 from frames import MAX_FPS, auto_fps, auto_fps_focus, extract_at_timestamps, extract_keyframes, extract_scene_or_uniform, format_time, get_metadata, merge_frames, parse_time, parse_timestamps, validate_controls  # noqa: E402
@@ -30,10 +31,14 @@ LOCAL_ONLY_FLAGS = (("--detail", "detail"), ("--fps", "fps"), ("--max-frames", "
                     ("--timestamps", "timestamps"), ("--whisper", "whisper"), ("--sub-lang", "sub_lang"))
 
 
+def ignored_local_options(args) -> list[str]:
+    ignored = [flag for flag, name in LOCAL_ONLY_FLAGS if getattr(args, name) is not None]
+    return ignored + [flag for flag, on in (("--no-whisper", args.no_whisper), ("--no-dedup", args.no_dedup)) if on]
+
+
 def run_gemini(args, config, key, start_sec, end_sec, auth) -> int:
     """Google watches the video. No captions, frames, or Whisper; no fallback on failure."""
-    ignored = [flag for flag, name in LOCAL_ONLY_FLAGS if getattr(args, name) is not None]
-    ignored += [flag for flag, on in (("--no-whisper", args.no_whisper), ("--no-dedup", args.no_dedup)) if on]
+    ignored = ignored_local_options(args)
     clip = (start_sec, end_sec) if start_sec is not None or end_sec is not None else None
     uploaded, warning, result, error, sent, work = None, None, None, None, "URL sent to Google", None
     try:
@@ -91,6 +96,53 @@ def run_gemini(args, config, key, start_sec, end_sec, auth) -> int:
     return 0
 
 
+def run_codex(args, config, start_sec, end_sec, auth) -> int:
+    """A local Codex CLI watches the downloaded file. No captions, frames, or Whisper; no fallback on failure."""
+    ignored = ignored_local_options(args)
+    clip = (start_sec, end_sec) if start_sec is not None or end_sec is not None else None
+    result, error, sent, work = None, None, "not sent to OpenAI", None
+    try:
+        codex.find_cli(config["codex_bin"])  # Before any download: a missing CLI must not cost a fetch.
+        parent = Path(args.out_dir).expanduser().resolve() if args.out_dir else None
+        if parent:
+            parent.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="watch-", dir=parent))
+        print("[watch] downloading media…" if is_url(args.source) else "[watch] using local file…", file=sys.stderr)
+        media = download(args.source, work / "download", **(auth if is_url(args.source) else {}))
+        sent = "file given to Codex; what it reads goes to OpenAI"
+        print(f"[watch] asking Codex ({config['codex_model']})…", file=sys.stderr)
+        result = codex.ask(Path(media["video_path"]), args.question, model=config["codex_model"],
+                           codex_bin=config["codex_bin"], clip=clip, timeout=config["codex_timeout"])
+    except SystemExit as exc:
+        error = str(exc)
+    finally:
+        if work:  # Run-owned; holds at most a downloaded copy. A local source file lives elsewhere.
+            shutil.rmtree(work, ignore_errors=True)
+
+    print()
+    print("# watch: video report")
+    print()
+    print(f"- **Source:** {args.source} ({sent})")
+    print(f"- **Engine:** Codex {config['codex_model']} ({'answered' if result else 'failed'})")
+    if clip:
+        print(f"- **Focus range:** {format_time(start_sec or 0)} → {format_time(end_sec) if end_sec is not None else 'end'}")
+    if ignored:
+        print(f"- **Ignored local options:** {', '.join(ignored)} (these only apply with --engine local)")
+    print()
+    if error:
+        print("## Unavailable evidence")
+        print()
+        print(f"- {error}")
+        return 1
+    print("## Answer (from Codex)")
+    print()
+    print("_These are Codex's observations of the video, not frames you viewed yourself. "
+          "Relay them as such; rerun with `--engine local` to inspect frames directly._")
+    print()
+    print(result["text"])
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         prog="watch",
@@ -139,11 +191,12 @@ def main() -> int:
     cookies = ap.add_mutually_exclusive_group()
     cookies.add_argument("--cookies", default=None, help="Explicit cookie file (yt-dlp may update this jar)")
     cookies.add_argument("--cookies-from-browser", default=None, help="Explicit yt-dlp browser selector")
-    ap.add_argument("--engine", choices=["auto", "gemini", "local"], default=None,
+    ap.add_argument("--engine", choices=["auto", "gemini", "codex", "local"], default=None,
                     help="gemini: Google watches the video and answers (needs GEMINI_API_KEY). "
+                         "codex: the local Codex CLI watches the downloaded file and answers (opt-in). "
                          "local: frames + transcript on this machine. Default auto: gemini when a key exists.")
     ap.add_argument("--question", default=None,
-                    help="The user's question. Sent to Gemini on a gemini run; unused by the local engine.")
+                    help="The user's question. Sent to Gemini or Codex; unused by the local engine.")
     args = ap.parse_args()
     if args.no_whisper and args.whisper:
         ap.error("--no-whisper conflicts with --whisper")
@@ -162,8 +215,11 @@ def main() -> int:
     auth = {"cookies_file": cookies_file, "cookies_from_browser": cookies_browser}
 
     gemini_key = load_gemini_key()
-    if resolve_engine(args.engine or config["engine"], bool(gemini_key)) == "gemini":
+    engine = resolve_engine(args.engine or config["engine"], bool(gemini_key))
+    if engine == "gemini":
         return run_gemini(args, config, gemini_key, start_sec, end_sec, auth)
+    if engine == "codex":
+        return run_codex(args, config, start_sec, end_sec, auth)
 
     parent = Path(args.out_dir).expanduser().resolve() if args.out_dir else None
     if parent:

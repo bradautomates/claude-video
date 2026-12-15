@@ -23,8 +23,9 @@ ENV_TEMPLATE = '''# /watch configuration. No shell interpolation; last assignmen
 # Native captions always come first. Optional fallback: auto|whisperx|groq|openai|none.
 # auto preserves the Groq-then-OpenAI preference for existing installations.
 # The first-run skill wizard sets WATCH_DETAIL and WATCH_WHISPER_BACKEND.
-# WATCH_ENGINE=auto|gemini|local. auto uses Gemini when GEMINI_API_KEY is set.
+# WATCH_ENGINE=auto|gemini|codex|local. auto uses Gemini when GEMINI_API_KEY is set; codex is opt-in.
 # With the gemini engine, local videos are uploaded to Google for analysis.
+# With the codex engine, the local Codex CLI reads the video; what it reads goes to OpenAI.
 GEMINI_API_KEY=
 GROQ_API_KEY=
 OPENAI_API_KEY=
@@ -150,7 +151,9 @@ def _status(detailed=False):
         engine = resolve_engine(cfg['engine'], gemini_key)
     except ConfigError:
         engine = 'gemini'  # Explicitly chosen but the key is missing; gemini_key_present reports it.
-    binaries_required = engine == 'local'
+    binaries_required = engine in ('local', 'codex')
+    if engine == 'codex' and not _which(cfg['codex_bin']):
+        missing = [*missing, 'codex']
     has_key, detected = _have_api_key()
     chosen = cfg['whisper_backend']
     backend = detected if chosen == 'auto' else chosen
@@ -159,7 +162,8 @@ def _status(detailed=False):
     blocked = bool(missing) and binaries_required
     result = {'status': 'needs_install' if blocked else 'ready', 'can_proceed': not blocked,
               'engine': engine, 'configured_engine': cfg['engine'], 'gemini_key_present': gemini_key,
-              'gemini_model': cfg['gemini_model'], 'binaries_required': binaries_required,
+              'gemini_model': cfg['gemini_model'], 'codex_model': cfg['codex_model'],
+              'binaries_required': binaries_required,
               'first_run': is_first_run(), 'setup_complete': not is_first_run(),
               'missing_binaries': missing, 'whisper_backend': backend, 'configured_backend': chosen,
               'has_api_key': has_key, 'backend_ready': backend_ready,
@@ -187,7 +191,12 @@ def cmd_check():
     status = _status()
     if status['can_proceed']:
         return 0
-    print(f"[watch] Missing {', '.join(status['missing_binaries'])}. Run python3 \"{Path(__file__).resolve()}\".", file=sys.stderr)
+    missing = [name for name in status['missing_binaries'] if name != 'codex']
+    if len(missing) < len(status['missing_binaries']):
+        print('[watch] The codex engine needs the Codex CLI: install it (npm i -g @openai/codex) and run `codex login`, '
+              'or switch engines with setup.py --engine local.', file=sys.stderr)
+    if missing:
+        print(f"[watch] Missing {', '.join(missing)}. Run python3 \"{Path(__file__).resolve()}\".", file=sys.stderr)
     return 2
 
 
@@ -210,6 +219,10 @@ def cmd_install(backend=None, detail=None, engine=None):
         note = (f" Optional: install {', '.join(_brew_pkg(missing))} for non-YouTube URLs and --engine local." if missing else '')
         print(f'[setup] Gemini engine is ready. Configuration: {CONFIG_FILE}.{note}')
         return 0
+    if engine == 'codex' and not _which(get_config()['codex_bin']):
+        print('[setup] The codex engine needs the Codex CLI: install it (npm i -g @openai/codex), run `codex login`, '
+              'then rerun --engine codex. What Codex reads from a video goes to OpenAI.', file=sys.stderr)
+        return 3
     missing = _check_binaries()
     if missing:
         system = platform.system()
@@ -222,6 +235,10 @@ def cmd_install(backend=None, detail=None, engine=None):
             print(_install_hint_windows(missing) if system == 'Windows' else _install_hint_linux(missing), file=sys.stderr)
             return 2
     _scaffold_env()
+    if engine == 'codex':
+        _write_setup_complete()
+        print(f'[setup] Codex engine is ready. Configuration: {CONFIG_FILE}')
+        return 0
     if detail:
         write_settings({'WATCH_DETAIL': detail}, CONFIG_FILE)
     if backend == 'whisperx':
