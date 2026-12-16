@@ -23,6 +23,13 @@ def test_original_track_overrides_dubbed_metadata(language):
     assert download.select_caption(info)['key'] == f'{language}-orig'
 
 
+def test_auto_prefers_source_language_original_among_several_tracks():
+    info = {'extractor_key': 'Youtube', 'language': 'en-US',
+            'automatic_captions': _tracks('de-orig', 'en-orig', 'fr-orig', 'en')}
+    track = download.select_caption(info)
+    assert (track['key'], track['language'], 'automatic', 'original') == ('en-orig', 'en', track['kind'], track['provenance'])
+
+
 def test_unknown_language_prefers_english():
     # "Me at the zoo" reports no language and has manual de + en tracks.
     picked = download.select_caption({'extractor_key': 'Youtube', 'subtitles': _tracks('de', 'en')})

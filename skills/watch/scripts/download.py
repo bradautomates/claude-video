@@ -99,7 +99,9 @@ def select_caption(info: dict, language: str = 'auto') -> dict | None:
     automatic = {k: v for k, v in (info.get('automatic_captions') or {}).items() if v and k != 'live_chat'}
     youtube = str(info.get('extractor_key') or info.get('extractor') or '').lower().startswith('youtube')
     originals = sorted(k for k in automatic if youtube and k.endswith('-orig'))
-    original = originals[0][:-5] if len(originals) == 1 else None
+    source = str(info.get('language') or '').split('-')[0]
+    source_original = next((k[:-5] for k in originals if k[:-5].split('-')[0] == source), None)
+    original = source_original or (originals[0][:-5] if len(originals) == 1 else None)
     target = language if language != 'auto' else original or info.get('language')
     def matches(key):
         base = key.removesuffix('-orig')
@@ -116,7 +118,7 @@ def select_caption(info: dict, language: str = 'auto') -> dict | None:
             key = keys[0]
             # Auto mode must prefer original ASR to translated/dubbed metadata.
             if kind == 'automatic' and language == 'auto' and originals:
-                key = originals[0]
+                key = f'{original}-orig' if original else originals[0]
             base = key.removesuffix('-orig')
             provenance = 'original' if original and base.split('-')[0] == original.split('-')[0] else 'unknown'
             if language != 'auto' and original and base.split('-')[0] != original.split('-')[0]:
