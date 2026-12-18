@@ -2,6 +2,11 @@
 
 All notable changes to `/watch` are documented here.
 
+## [Unreleased]
+
+### Added
+- **Codex engine** (opt-in): `--engine codex` / `WATCH_ENGINE=codex` downloads the source and has the local Codex CLI watch it with its native video and audio understanding (`codex exec`, read-only, ephemeral), then relays its timestamped answer. New `WATCH_CODEX_MODEL`, `WATCH_CODEX_TIMEOUT`, `WATCH_CODEX_BIN`; `setup.py --engine codex`. Codex downloads prefer H.264, and `--start/--end` hand Codex an H.264 excerpt cut with ffmpeg. `auto` is unchanged; no silent fallback between engines.
+
 ## [0.3.2] — 2026-09-25
 
 ### Changed
