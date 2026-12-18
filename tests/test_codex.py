@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -95,6 +97,33 @@ def test_timeout_kills_the_process_group(fake, tmp_path):
         assert fake.calls[0].kw['start_new_session'] is True and fake.killed_groups == [4242]
     else:
         assert fake.calls[0].killed
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='process groups and signals are POSIX')
+@pytest.mark.parametrize('sig', [signal.SIGTERM, signal.SIGINT, getattr(signal, 'SIGHUP', signal.SIGTERM)])
+def test_stopping_watch_stops_codex(static_clip, tmp_path, sig):
+    pid_file, fake_codex = tmp_path / 'pid', tmp_path / 'codex'
+    fake_codex.write_text(f'#!/bin/sh\necho $$ > "{pid_file}.tmp" && mv "{pid_file}.tmp" "{pid_file}"\nexec sleep 60\n')
+    fake_codex.chmod(0o755)
+    run = subprocess.Popen([sys.executable, watch.__file__, str(static_clip), '--engine', 'codex', '--out-dir', str(tmp_path / 'out')],
+                           env={**os.environ, 'WATCH_CODEX_BIN': str(fake_codex)},
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pid = None
+    try:
+        deadline = time.monotonic() + 20
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        pid = int(pid_file.read_text())
+        run.send_signal(sig)
+        assert run.wait(timeout=10) != 0
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        pid = None
+        assert list((tmp_path / 'out').iterdir()) == []
+    finally:
+        run.kill()
+        if pid:
+            os.kill(pid, signal.SIGKILL)
 
 
 def test_missing_cli_is_reported_before_running(monkeypatch, tmp_path):

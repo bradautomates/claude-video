@@ -12,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from frames import format_time
@@ -24,6 +25,7 @@ _HINTS = {
     'unsupported': 'this Codex session has no native video tool; update Codex or set WATCH_CODEX_MODEL to a video-capable model',
     'timeout': 'Codex did not finish in time; raise WATCH_CODEX_TIMEOUT or narrow --start/--end',
     'failed': 'codex exec exited with an error; check `codex login` and the model name',
+    'stopped': 'watch was stopped before Codex finished',
     'empty': 'Codex finished without an answer',
     'excerpt': 'ffmpeg could not cut the --start/--end excerpt from the video',
 }
@@ -74,6 +76,33 @@ def _stderr_tail(path: Path) -> str:
     return '\n'.join(line for line in lines if not line.startswith('hook:'))
 
 
+def _kill(proc: subprocess.Popen) -> None:
+    """Kill the whole group: codex starts MCP servers and helpers of its own."""
+    if os.name == 'posix':
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    else:
+        proc.kill()
+    proc.wait()
+
+
+@contextmanager
+def _stop_signals_raise():
+    """Codex has its own session, so a signal that stops watch never reaches it: raise, so ask() can kill it."""
+    def stop(signum, _frame):
+        signal.signal(signum, signal.SIG_IGN)  # A repeat must not interrupt the cleanup.
+        raise _fail('stopped', signal.Signals(signum).name)
+    signals = [getattr(signal, name) for name in ('SIGTERM', 'SIGHUP') if hasattr(signal, name)]
+    caught = [s for s in signals if signal.getsignal(s) is signal.SIG_DFL]  # nohup ignores SIGHUP: leave that alone.
+    for s in caught:
+        signal.signal(s, stop)
+    try:
+        yield
+    finally:
+        for s in caught:
+            signal.signal(s, signal.SIG_DFL)
+
+
 def ask(video: Path, question: str | None, *, model: str, codex_bin: str = 'codex', offset: float | None = None,
         timeout: float = 900.0) -> dict:
     exe = find_cli(codex_bin)
@@ -83,23 +112,20 @@ def ask(video: Path, question: str | None, *, model: str, codex_bin: str = 'code
         # question out of argv (and out of cmd.exe parsing for a Windows .cmd shim).
         cmd = [exe, 'exec', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
                '--cd', scratch, '--model', model, '--output-last-message', str(answer)]
-        posix = os.name == 'posix'
-        with errors.open('w', encoding='utf-8') as err:
+        with errors.open('w', encoding='utf-8') as err, _stop_signals_raise():
             try:
                 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err,
-                                        encoding='utf-8', errors='replace', start_new_session=posix)
+                                        encoding='utf-8', errors='replace', start_new_session=os.name == 'posix')
             except OSError as exc:
                 raise _fail('missing', f'{type(exc).__name__}: {exc}') from None
             try:
                 proc.communicate(build_codex_prompt(video.resolve(), question, offset), timeout=timeout)
             except subprocess.TimeoutExpired:
-                # Kill the whole group: codex starts MCP servers and helpers of its own.
-                if posix:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                else:
-                    proc.kill()
-                proc.wait()
+                _kill(proc)
                 raise _fail('timeout', f'{int(timeout)}s') from None
+            except BaseException:  # SIGTERM, SIGHUP, Ctrl-C
+                _kill(proc)
+                raise
         if proc.returncode != 0:
             raise _fail('failed', f'exit {proc.returncode}: {_stderr_tail(errors)}')
         text = answer.read_text(encoding='utf-8', errors='replace').strip() if answer.is_file() else ''
