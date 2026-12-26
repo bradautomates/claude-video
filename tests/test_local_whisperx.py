@@ -68,6 +68,20 @@ def test_local_failure_categories(fake_whisperx, monkeypatch, mode, message):
         local_whisperx.transcribe_audio(fake_whisperx[1])
 
 
+@pytest.mark.parametrize('frame,error,hint', [
+    ('_validate_not_a_forked_repo', 'urllib.error.HTTPError: HTTP Error 403: rate limit exceeded', 'GitHub API rate limit'),
+    ('_validate_not_a_forked_repo', 'urllib.error.HTTPError: HTTP Error 403: Forbidden', 'Check the error below'),
+    ('urlopen', 'urllib.error.HTTPError: HTTP Error 403: rate limit exceeded', 'Check the error below'),
+    ('download_model', 'urllib.error.HTTPError: HTTP Error 403: rate limit exceeded', 'Model download/cache failure'),
+    ('_validate_not_a_forked_repo', 'RuntimeError: CUDA out of memory', 'Memory or device failure'),
+])
+def test_torch_hub_rate_limit_hint(frame, error, hint):
+    trace = f'  File ".../torch/hub.py", line 203, in {frame}\n{error}'
+    cmd = [sys.executable, '-c', 'import sys; sys.exit(sys.argv[1])', trace]
+    with pytest.raises(SystemExit, match=hint):
+        local_whisperx.run_inference(cmd, timeout=10)
+
+
 def test_timeout_kills_child_and_cleans_output(fake_whisperx, monkeypatch):
     monkeypatch.setenv('WATCH_TEST_MODE', 'slow')
     monkeypatch.setenv('WATCH_WHISPERX_TIMEOUT', '0.2')

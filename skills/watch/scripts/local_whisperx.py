@@ -122,6 +122,8 @@ def run_inference(cmd: list[str], timeout: float | None = None) -> None:
         lower = tail.decode('utf-8', errors='replace').lower()
         if any(token in lower for token in ('out of memory', 'bad_alloc', 'cuda', 'cudnn', 'cublas')) or process.returncode in (-9, 137):
             hint = 'Memory or device failure; use cpu/int8, a smaller model, or lower batch size. Small needs at least 8 GB system RAM.'
+        elif 'in _validate_not_a_forked_repo' in lower and 'http error 403: rate limit exceeded' in lower:
+            hint = 'Torch Hub hit the GitHub API rate limit while validating Silero VAD. Wait for the limit to reset, then retry.'
         elif any(token in lower for token in ('huggingface', 'connection', 'offline', 'download', 'localentrynotfound')):
             hint = 'Model download/cache failure; reconnect and rerun setup.py --install-whisperx to warm the caches.'
         else:
