@@ -39,7 +39,9 @@ def auth_args(cookies_file=None, cookies_from_browser=None) -> list[str]:
 def _common(directory: Path, auth: list[str]) -> list[str]:
     # Escape literal percent signs in the directory, while retaining template fields.
     prefix = str(directory.resolve()).replace('%', '%%')
-    return ['yt-dlp', '--no-playlist', '--no-simulate', *auth,
+    # Without a home path yt-dlp loads ./yt-dlp.conf from the caller's directory, which
+    # may be untrusted and can carry --exec. The user's own configuration still applies.
+    return ['yt-dlp', '-P', f'home:{directory.resolve()}', '--no-playlist', '--no-simulate', *auth,
             '-o', f'{prefix}/video.%(ext)s',
             '-o', f'subtitle:{prefix}/video.%(ext)s',
             '-o', f'infojson:{prefix}/video.%(ext)s']
