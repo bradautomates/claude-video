@@ -152,6 +152,16 @@ def test_actual_ytdlp_exact_track_with_inherited_all(monkeypatch, tmp_path, stat
     assert not Path('elsewhere').exists()
 
 
+def test_working_directory_config_is_not_loaded(tmp_path):
+    """A yt-dlp.conf in the caller's directory must not reach yt-dlp."""
+    import shutil
+    if not shutil.which('yt-dlp'):
+        pytest.skip('yt-dlp required for offline CLI acceptance')
+    Path('yt-dlp.conf').write_text('--planted-option\n', encoding='utf-8')
+    result = download.fetch_captions('http://127.0.0.1:9/video', tmp_path)
+    assert result['errors'] and '--planted-option' not in result['errors'][0]
+
+
 def test_explicit_regional_language_is_not_silently_replaced():
     assert download.select_caption({'subtitles': _tracks('en-US')}, 'en-GB') is None
     assert download.select_caption({'subtitles': _tracks('en-US')}, 'en')['key'] == 'en-US'
