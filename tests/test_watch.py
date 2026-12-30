@@ -294,12 +294,13 @@ def _media(path: Path, *ffmpeg_args: str) -> Path:
     return path
 
 
-def _run_slideshow(monkeypatch, capsys, dl: dict, *args: str) -> str:
+def _run_slideshow(monkeypatch, capsys, dl: dict, *args: str, caption_errors=(), exit_code: int = 0) -> str:
     monkeypatch.delenv("WATCH_DETAIL", raising=False)
-    monkeypatch.setattr(watch, "fetch_captions", lambda *a, **kw: {"subtitle_path": None, "info": {}})
+    monkeypatch.setattr(watch, "fetch_captions",
+                        lambda *a, **kw: {"subtitle_path": None, "info": {}, "errors": list(caption_errors)})
     monkeypatch.setattr(watch, "download", lambda *a, **kw: dl)
     monkeypatch.setattr(sys, "argv", ["watch", TIKTOK, "--no-whisper", "--engine", "local", *args])
-    assert watch.main() == 0
+    assert watch.main() == exit_code
     return capsys.readouterr().out
 
 
@@ -325,3 +326,30 @@ def test_audio_only_download_does_not_crash_frame_engine(monkeypatch, capsys, tm
     dl = {"video_path": str(audio), "subtitle_path": None, "info": {}, "downloaded": True}
     out = _run_slideshow(monkeypatch, capsys, dl, "--detail", "balanced")
     assert "_No frames extracted._" in out
+
+
+UNSUPPORTED = f"yt-dlp failed (exit 1): ERROR: Unsupported URL: {TIKTOK}"
+
+
+def test_slideshow_drops_the_failed_caption_lookup(monkeypatch, capsys, tmp_path: Path):
+    slide = _media(tmp_path / "001.jpg", "-f", "lavfi", "-i", "color=c=red:s=540x720", "-frames:v", "1")
+    dl = {"video_path": None, "image_paths": [str(slide)], "subtitle_path": None, "info": {}, "downloaded": True}
+    out = _run_slideshow(monkeypatch, capsys, dl, "--detail", "balanced", caption_errors=[UNSUPPORTED])
+    assert "**Frames:** 1 of 1 slides" in out
+    assert "partial evidence" not in out
+    assert "Unavailable evidence" not in out and "Unsupported URL" not in out
+
+
+def test_unreadable_slides_are_still_reported(monkeypatch, capsys, tmp_path: Path):
+    broken = tmp_path / "001.jpg"
+    broken.write_bytes(b"not an image")
+    dl = {"video_path": None, "image_paths": [str(broken)], "subtitle_path": None, "info": {}, "downloaded": True}
+    out = _run_slideshow(monkeypatch, capsys, dl, "--detail", "balanced", caption_errors=[UNSUPPORTED], exit_code=1)
+    assert "Slide conversion unavailable" in out and "Unsupported URL" not in out
+
+
+def test_gallery_video_keeps_the_failed_caption_lookup(monkeypatch, capsys, tmp_path: Path):
+    clip = _media(tmp_path / "001.mp4", "-f", "lavfi", "-t", "2", "-i", "testsrc=s=320x240:r=10", "-pix_fmt", "yuv420p")
+    dl = {"video_path": str(clip), "image_paths": None, "subtitle_path": None, "info": {}, "downloaded": True}
+    out = _run_slideshow(monkeypatch, capsys, dl, "--detail", "balanced", caption_errors=[UNSUPPORTED])
+    assert "partial evidence" in out and "Unsupported URL" in out

@@ -211,6 +211,7 @@ def main() -> int:
     slides = dl.get("image_paths") or []
     if slides:
         start_sec = end_sec = None  # no timeline to focus on
+        errors.clear()  # only caption lookups can have failed by now, and slideshows have no captions
 
     try:
         duration = float((dl.get("info") or {}).get("duration") or 0)
