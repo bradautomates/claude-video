@@ -2,6 +2,11 @@
 
 All notable changes to `/watch` are documented here.
 
+## [Unreleased]
+
+### Fixed
+- Transcript timestamps now show hours after the first hour, matching the frame labels.
+
 ## [0.3.2] — 2026-09-25
 
 ### Changed

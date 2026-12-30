@@ -1,6 +1,6 @@
 """VTT syntax, independent repeated speech, and source segment validation."""
 import pytest
-from transcribe import parse_vtt, normalize_segments
+from transcribe import format_transcript, parse_vtt, normalize_segments
 
 
 def parse(tmp_path, body):
@@ -38,3 +38,9 @@ def test_overlapping_separate_display_regions_are_not_merged(tmp_path):
     out = parse(tmp_path, 'WEBVTT\n\n00:00.000 --> 00:02.000 line:10%\nHello\n\n00:01.000 --> 00:03.000 line:90%\nHello\n')
     assert len(out) == 2
     assert all(set(s) == {'start', 'end', 'text'} for s in out)
+
+
+@pytest.mark.parametrize("start, timestamp", [(3599.9, "59:59"), (3600, "1:00:00")])
+def test_transcript_hour_boundary(start, timestamp):
+    segments = [{"start": start, "text": "hello"}]
+    assert format_transcript(segments) == f"[{timestamp}] hello"

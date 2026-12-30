@@ -8,6 +8,7 @@ import re
 import sys
 from pathlib import Path
 
+from frames import format_time
 from runtime import configure_stdio
 
 TIME = r'(?:[0-9]{2,}:)?[0-5][0-9]:[0-5][0-9][.,][0-9]{3}'
@@ -103,7 +104,7 @@ def filter_range(segments: list[dict], start_seconds: float | None, end_seconds:
 
 
 def format_transcript(segments: list[dict]) -> str:
-    return '\n'.join(f"[{int(s['start']) // 60:02d}:{int(s['start']) % 60:02d}] {s['text']}" for s in segments)
+    return '\n'.join(f"[{format_time(int(s['start']))}] {s['text']}" for s in segments)
 
 
 if __name__ == '__main__':
